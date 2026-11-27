@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: esi
+      POSTGRES_PASSWORD: esi
+      POSTGRES_DB: esi
+    ports:
+      - "5432:5432"
+    volumes:
+      - esi-pg:/var/lib/postgresql/data
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://esi:esi@db:5432/esi
+      ESI_API_TOKEN: ${ESI_API_TOKEN:-}
+      GITLAB_API_BASE: ${GITLAB_API_BASE:-}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DATADOG_SITE: ${DATADOG_SITE:-}
+      DATADOG_API_KEY: ${DATADOG_API_KEY:-}
+      DATADOG_APP_KEY: ${DATADOG_APP_KEY:-}
+    ports:
+      - "8020:8020"
+    depends_on:
+      - db
+  web:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+volumes:
+  esi-pg:
