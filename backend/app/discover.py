@@ -39,6 +39,7 @@ class FoundService:
     stack: str
     description: str
     depends: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -168,7 +169,7 @@ def save_discovery(db: Session, found: dict) -> Repository:
     for item in found["services"]:
         source = keys[item.key]
         for dep in item.depends:
-            target = keys.get(dep) or _by_name(keys, dep)
+            target = _resolve_target(keys, found["services"], dep)
             if target is None or target.id == source.id:
                 continue
             kind = "reads" if target.service_type in {"database", "queue"} else "calls"
@@ -186,6 +187,20 @@ def save_discovery(db: Session, found: dict) -> Repository:
     db.commit()
     db.refresh(repo)
     return repo
+
+
+def _resolve_target(keys: dict[str, Service], services: list[FoundService], dep: str) -> Service | None:
+    if dep in keys:
+        return keys[dep]
+    needle = dep.strip().lower()
+    for item in services:
+        labels = {item.name.lower(), *(alias.lower() for alias in item.aliases)}
+        leaf = item.key.rsplit("/", 1)[-1].lower()
+        if needle in labels or (leaf and needle == leaf):
+            found = keys.get(item.key)
+            if found is not None:
+                return found
+    return _by_name(keys, dep)
 
 
 def _by_name(keys: dict[str, Service], name: str) -> Service | None:
@@ -325,20 +340,32 @@ def _components(repo: dict, meta: dict, paths: list[str], files: dict[str, str])
                 rank_of[directory] = rank
     compose = _compose_services(files)
     for item in compose:
-        match = next((row for row in grouped.values() if row.name.lower() == item["name"].lower()), None)
-        image_kind = _type_from_image(item["image"])
+        directory = _folder_for_build(item["build"], grouped)
+        match = grouped.get(directory) if directory is not None else None
         if match is None:
-            match = FoundService(f"compose:{item['name']}", item["name"], image_kind or "backend", item["image"] or "Docker Compose", meta.get("description") or item["name"], [])
+            match = next((row for row in grouped.values() if row.name.lower() == item["name"].lower() or item["name"].lower() in {alias.lower() for alias in row.aliases}), None)
+        role = _role(item["name"], item["build"], item["ports"], item["image"], None if match is None else match.kind)
+        if match is None:
+            match = FoundService(
+                f"compose:{item['name']}", item["name"], role,
+                _join_stack(item["image"], "Docker Compose"),
+                meta.get("description") or item["name"], [],
+            )
             grouped[match.key] = match
-        elif image_kind:
-            match.kind = image_kind
-            if item["image"] and item["image"] not in match.stack:
-                match.stack = f"{match.stack}, {item['image']}"
+        else:
+            folder_name = match.name
+            _remember(match, item["name"])
+            _remember(match, folder_name)
+            if folder_name.lower() != item["name"].lower():
+                match.name = f"{item['name']} / {folder_name}"
+            match.kind = role
+            match.stack = _join_stack(match.stack, item["image"])
+            match.stack = _join_stack(match.stack, "Docker Compose")
         match.depends = item["depends"]
     if not grouped:
-        grouped[""] = FoundService("__root__", repo["name"], "web", meta.get("language") or "Git", meta.get("description") or repo["full_name"])
+        grouped[""] = FoundService("__root__", repo["name"], "repository", meta.get("language") or "Git", meta.get("description") or repo["full_name"])
     elif "" not in grouped and "__root__" not in grouped:
-        grouped["__root__"] = FoundService("__root__", repo["name"], "web", meta.get("language") or "Git", meta.get("description") or repo["full_name"])
+        grouped["__root__"] = FoundService("__root__", repo["name"], "repository", meta.get("language") or "Git", meta.get("description") or repo["full_name"])
     hub = grouped.get("") or grouped.get("__root__")
     if hub is not None:
         linked = set(hub.depends)
@@ -364,48 +391,129 @@ def _compose_services(files: dict[str, str]) -> list[dict]:
     return _parse_compose(text)
 
 
+UI_NAMES = {"web", "ui", "client", "frontend", "www"}
+UI_PORTS = {"3000", "4173", "4200", "5173"}
+
+
 def _parse_compose(text: str) -> list[dict]:
     services: list[dict] = []
     current: dict | None = None
     in_services = False
-    in_depends = False
-    depends_indent = 0
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+    mode = ""
+    mode_indent = 0
+    for raw in text.splitlines():
+        if not raw.strip() or raw.strip().startswith("#"):
             continue
-        indent = len(line) - len(line.lstrip(" "))
+        indent = len(raw) - len(raw.lstrip(" "))
+        stripped = raw.strip()
         if indent == 0 and stripped == "services:":
             in_services = True
             current = None
+            mode = ""
             continue
         if indent == 0 and stripped.endswith(":"):
             in_services = False
             current = None
+            mode = ""
             continue
         if not in_services:
             continue
+        if mode and indent <= mode_indent:
+            mode = ""
         if indent <= 2 and stripped.endswith(":") and not stripped.startswith("-"):
-            current = {"name": stripped[:-1].strip("\"'"), "depends": [], "image": ""}
+            current = {"name": stripped[:-1].strip("\"'"), "depends": [], "image": "", "build": "", "ports": []}
             services.append(current)
-            in_depends = False
+            mode = ""
             continue
         if current is None:
             continue
-        if stripped.startswith("image:"):
-            current["image"] = stripped.split(":", 1)[1].strip().strip("\"'")
-        if stripped.startswith("depends_on:"):
-            in_depends = True
-            depends_indent = indent
-            continue
-        if in_depends:
-            if indent <= depends_indent:
-                in_depends = False
-            elif stripped.startswith("- "):
+        if mode == "depends":
+            if stripped.startswith("- "):
                 current["depends"].append(stripped[2:].split()[0].strip("\"'"))
             elif stripped.endswith(":") and " " not in stripped[:-1]:
                 current["depends"].append(stripped[:-1].strip("\"'"))
+            continue
+        if mode == "ports" and stripped.startswith("- "):
+            port = _published_port(stripped[2:])
+            if port:
+                current["ports"].append(port)
+            continue
+        if mode == "build" and stripped.startswith("context:"):
+            current["build"] = stripped.split(":", 1)[1].strip().strip("\"'")
+            continue
+        if stripped.startswith("image:"):
+            current["image"] = stripped.split(":", 1)[1].strip().strip("\"'")
+        elif stripped.startswith("build:"):
+            value = stripped.split(":", 1)[1].strip().strip("\"'")
+            if value:
+                current["build"] = value
+            else:
+                mode = "build"
+                mode_indent = indent
+        elif stripped.startswith("ports:"):
+            mode = "ports"
+            mode_indent = indent
+        elif stripped.startswith("depends_on:"):
+            mode = "depends"
+            mode_indent = indent
     return services
+
+
+def _published_port(token: str) -> str:
+    text = token.strip().strip("\"'")
+    parts = [part for part in text.split(":") if part]
+    if len(parts) >= 2:
+        return parts[-2]
+    return parts[0] if parts else ""
+
+
+def _context_key(build: str) -> str:
+    text = build.strip().strip("\"'")
+    if text.startswith("./"):
+        text = text[2:]
+    return text.strip("/")
+
+
+def _folder_for_build(build: str, grouped: dict[str, FoundService]) -> str | None:
+    key = _context_key(build)
+    if not key or key == ".":
+        return None
+    if key in grouped:
+        return key
+    leaf = key.split("/")[-1]
+    for directory in grouped:
+        if directory and directory.split("/")[-1] == leaf:
+            return directory
+    return None
+
+
+def _role(name: str, build: str, ports: list[str], image: str, folder_kind: str | None) -> str:
+    image_kind = _type_from_image(image)
+    if image_kind:
+        return image_kind
+    folder = _context_key(build).split("/")[-1].lower() if build else ""
+    low = name.lower()
+    if low in UI_NAMES or folder in UI_NAMES or any(port in UI_PORTS for port in ports):
+        return "frontend"
+    if "api" in low or "api" in folder:
+        return "internal_api"
+    if low in {"server", "backend"} or folder in {"server", "backend"}:
+        return "backend"
+    if folder_kind:
+        return folder_kind
+    return "backend"
+
+
+def _remember(service: FoundService, label: str) -> None:
+    if label and label.lower() not in {service.name.lower(), *(alias.lower() for alias in service.aliases)}:
+        service.aliases.append(label)
+
+
+def _join_stack(current: str, extra: str) -> str:
+    parts = [part.strip() for part in current.split(",") if part.strip()]
+    if extra and extra not in parts:
+        parts.append(extra)
+    return ", ".join(parts)
 
 
 def _type_from_image(image: str) -> str | None:

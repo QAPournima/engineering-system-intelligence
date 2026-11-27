@@ -22,7 +22,7 @@ app.add_middleware(
 
 TYPES = {
     "web", "frontend", "api_gateway", "backend", "internal_api",
-    "external_api", "database", "queue", "integration",
+    "external_api", "database", "queue", "integration", "repository",
 }
 
 

@@ -204,6 +204,67 @@ def test_github_rate_limit_is_explained():
         raise AssertionError("expected a rate-limit refusal")
 
 
+def test_compose_build_merges_the_folder_and_web_is_frontend(monkeypatch):
+    import json
+
+    compose = """services:
+  db:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+  api:
+    build: ./backend
+    ports:
+      - "8020:8020"
+    depends_on:
+      - db
+  web:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+"""
+
+    def fake(url, headers):
+        if url.endswith("/repos/QAPournima/engineering-system-intelligence"):
+            return 200, json.dumps({
+                "description": "Dashboard",
+                "default_branch": "main",
+                "language": "Python",
+                "owner": {"login": "QAPournima"},
+            }).encode()
+        if "/git/trees/" in url:
+            return 200, json.dumps({"tree": [
+                {"path": "backend/pyproject.toml", "type": "blob"},
+                {"path": "backend/Dockerfile", "type": "blob"},
+                {"path": "frontend/package.json", "type": "blob"},
+                {"path": "frontend/Dockerfile", "type": "blob"},
+                {"path": "docker-compose.yml", "type": "blob"},
+            ]}).encode()
+        if "docker-compose.yml" in url:
+            return 200, compose.encode()
+        return 404, b"{}"
+
+    monkeypatch.setattr("app.discover.http_get", fake)
+    created = client.post(
+        "/api/repositories/search",
+        json={"url": "https://github.com/QAPournima/engineering-system-intelligence"},
+    )
+    assert created.status_code == 200, created.text
+    graph = client.get("/api/architecture", params={"repository_id": created.json()["repository"]["id"]}).json()
+    by_name = {node["name"]: node for node in graph["nodes"]}
+    assert set(by_name) == {"api / backend", "web / frontend", "db", "engineering-system-intelligence"}
+    assert by_name["web / frontend"]["service_type"] == "frontend"
+    assert by_name["api / backend"]["service_type"] == "internal_api"
+    assert by_name["db"]["service_type"] == "database"
+    assert by_name["engineering-system-intelligence"]["service_type"] == "repository"
+    ids = {node["name"]: node["id"] for node in graph["nodes"]}
+    pairs = {(edge["source"], edge["target"], edge["kind"]) for edge in graph["edges"]}
+    assert (ids["web / frontend"], ids["api / backend"], "calls") in pairs
+    assert (ids["api / backend"], ids["db"], "reads") in pairs
+
+
 def test_settings_do_not_return_token_values():
     body = client.get("/api/settings").json()
     assert body["integrations"]["gitlab"] is False

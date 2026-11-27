@@ -82,6 +82,14 @@ header button, .row button, form button { background: var(--accent); color: var(
 .canvas .react-flow__node { cursor: grab; }
 .canvas .react-flow__edge-text { font-weight: 700; }
 .canvas .react-flow__edgelabel-renderer { z-index: 2; }
+.canvas .react-flow__edge-path { transition: stroke-width 120ms ease, opacity 120ms ease; }
+.canvas:has(.react-flow__edge:hover) .react-flow__edge-path,
+.canvas:has(.react-flow__edge:hover) .react-flow__edge-text,
+.canvas:has(.react-flow__edge:hover) .react-flow__edge-textbg { opacity: 0.2; }
+.canvas:has(.react-flow__edge:hover) .react-flow__edge:hover { z-index: 8; }
+.canvas:has(.react-flow__edge:hover) .react-flow__edge:hover .react-flow__edge-path { opacity: 1; stroke-width: 4.5; }
+.canvas:has(.react-flow__edge:hover) .react-flow__edge:hover .react-flow__edge-text,
+.canvas:has(.react-flow__edge:hover) .react-flow__edge:hover .react-flow__edge-textbg { opacity: 1; }
 .canvas .node { min-width: 112px; padding: 6px 8px; }
 .canvas .node.is-selected { outline: 3px solid var(--ink); outline-offset: 2px; }
 .pill { display: inline-block; width: fit-content; border-radius: 999px; padding: 2px 8px; font-size: 12px; }
@@ -118,26 +126,29 @@ header button, .row button, form button { background: var(--accent); color: var(
 .legend { display: flex; flex-wrap: wrap; gap: 8px 14px; list-style: none; padding: 0; margin: 0; }
 .legend li { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.node.kind-web, .node.kind-frontend, .node.kind-backend, .swatch.kind-backend, .pill.kind-web, .pill.kind-frontend, .pill.kind-backend { background: #14b8a6; border-color: #14b8a6; color: #04211e; }
-.node.kind-internal_api, .swatch.kind-internal_api, .pill.kind-internal_api { background: #7c5cff; border-color: #7c5cff; color: #f7f4ff; }
-.node.kind-external_api, .node.kind-api_gateway, .swatch.kind-external_api, .pill.kind-external_api, .pill.kind-api_gateway { background: #3b82f6; border-color: #3b82f6; color: #f5f9ff; }
+.node.kind-web, .node.kind-frontend, .swatch.kind-frontend, .pill.kind-web, .pill.kind-frontend { background: #38bdf8; border-color: #38bdf8; color: #082f49; }
+.node.kind-backend, .node.kind-internal_api, .node.kind-api_gateway, .swatch.kind-backend, .pill.kind-backend, .pill.kind-internal_api, .pill.kind-api_gateway { background: #14b8a6; border-color: #14b8a6; color: #04211e; }
 .node.kind-database, .swatch.kind-database, .pill.kind-database { background: #f4a261; border-color: #f4a261; color: #2a1608; }
 .node.kind-queue, .swatch.kind-queue, .pill.kind-queue { background: #f5c542; border-color: #f5c542; color: #241c04; }
-.node.kind-integration, .swatch.kind-integration, .pill.kind-integration { background: #3dd68c; border-color: #3dd68c; color: #042116; }
-.node.kind-internal_api small, .node.kind-external_api small, .node.kind-api_gateway small { color: rgba(255, 255, 255, 0.82); }
-.node.kind-web small, .node.kind-frontend small, .node.kind-backend small, .node.kind-database small, .node.kind-queue small, .node.kind-integration small { color: rgba(0, 0, 0, 0.62); }
-.filters button.kind-web, .filters button.kind-frontend, .filters button.kind-backend { border-color: #14b8a6; }
-.filters button.kind-internal_api { border-color: #7c5cff; }
-.filters button.kind-external_api, .filters button.kind-api_gateway { border-color: #3b82f6; }
+.node.kind-integration, .swatch.kind-integration, .pill.kind-integration { background: #7c5cff; border-color: #7c5cff; color: #f7f4ff; }
+.node.kind-external_api, .swatch.kind-external_api, .pill.kind-external_api { background: #f472b6; border-color: #f472b6; color: #500724; }
+.node.kind-repository, .swatch.kind-repository, .pill.kind-repository { background: #e879f9; border-color: #e879f9; color: #3b0764; }
+.node.kind-integration small { color: rgba(255, 255, 255, 0.82); }
+.node.kind-web small, .node.kind-frontend small, .node.kind-backend small, .node.kind-internal_api small, .node.kind-api_gateway small, .node.kind-database small, .node.kind-queue small, .node.kind-external_api small, .node.kind-repository small { color: rgba(0, 0, 0, 0.62); }
+.filters button.kind-web, .filters button.kind-frontend { border-color: #38bdf8; }
+.filters button.kind-backend, .filters button.kind-internal_api, .filters button.kind-api_gateway { border-color: #14b8a6; }
 .filters button.kind-database { border-color: #f4a261; }
 .filters button.kind-queue { border-color: #f5c542; }
-.filters button.kind-integration { border-color: #3dd68c; }
-.filters button.kind-web.on, .filters button.kind-frontend.on, .filters button.kind-backend.on { background: #14b8a6; color: #04211e; }
-.filters button.kind-internal_api.on { background: #7c5cff; color: #f7f4ff; }
-.filters button.kind-external_api.on, .filters button.kind-api_gateway.on { background: #3b82f6; color: #f5f9ff; }
+.filters button.kind-integration { border-color: #7c5cff; }
+.filters button.kind-external_api { border-color: #f472b6; }
+.filters button.kind-repository { border-color: #e879f9; }
+.filters button.kind-web.on, .filters button.kind-frontend.on { background: #38bdf8; color: #082f49; }
+.filters button.kind-backend.on, .filters button.kind-internal_api.on, .filters button.kind-api_gateway.on { background: #14b8a6; color: #04211e; }
 .filters button.kind-database.on { background: #f4a261; color: #2a1608; }
 .filters button.kind-queue.on { background: #f5c542; color: #241c04; }
-.filters button.kind-integration.on { background: #3dd68c; color: #042116; }
+.filters button.kind-integration.on { background: #7c5cff; color: #f7f4ff; }
+.filters button.kind-external_api.on { background: #f472b6; color: #500724; }
+.filters button.kind-repository.on { background: #e879f9; color: #3b0764; }
 .links { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .links em { color: var(--muted); font-style: normal; }
 .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

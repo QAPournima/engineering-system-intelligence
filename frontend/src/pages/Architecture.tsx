@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background, Controls, Handle, MarkerType, MiniMap, PanOnScrollMode, Position, ReactFlow,
-  useEdgesState, useNodesState, useReactFlow, type Edge, type Node, type NodeProps,
+  Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, PanOnScrollMode, Position, ReactFlow,
+  getSmoothStepPath, useEdgesState, useNodesState, useReactFlow,
+  type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { api } from "../api";
 import type { Graph, RepoRef, ServiceDetail } from "../types";
 import { NeedRepo } from "./NeedRepo";
 
-const TYPES = ["frontend", "web", "internal_api", "external_api", "backend", "database", "integration", "api_gateway", "queue"];
+const TYPES = ["frontend", "web", "internal_api", "external_api", "backend", "database", "integration", "api_gateway", "queue", "repository"];
 
 function ServiceNode({ data, selected }: NodeProps) {
   const item = data as { name: string; kind: string; stack: string; health: string };
@@ -24,7 +25,42 @@ function ServiceNode({ data, selected }: NodeProps) {
   );
 }
 
+function FlowEdge({
+  id, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition,
+  data, label, labelStyle, labelBgStyle, labelBgPadding, labelBgBorderRadius, style, markerEnd,
+}: EdgeProps) {
+  const lane = Number((data as { lane?: number } | undefined)?.lane ?? 0);
+  const shift = lane * 12;
+  const [path, labelX, labelY] = getSmoothStepPath({
+    sourceX,
+    sourceY: sourceY + shift,
+    sourcePosition,
+    targetX,
+    targetY: targetY + shift,
+    targetPosition,
+    borderRadius: 16,
+    offset: 22 + Math.abs(lane) * 10,
+  });
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      labelX={labelX}
+      labelY={labelY}
+      label={label}
+      labelStyle={labelStyle}
+      labelBgStyle={labelBgStyle}
+      labelBgPadding={labelBgPadding}
+      labelBgBorderRadius={labelBgBorderRadius}
+      style={style}
+      markerEnd={markerEnd}
+      interactionWidth={22}
+    />
+  );
+}
+
 const nodeTypes = { service: ServiceNode };
+const edgeTypes = { flow: FlowEdge };
 
 function useColorMode(): "light" | "dark" {
   const [mode, setMode] = useState<"light" | "dark">(document.documentElement.dataset.theme === "light" ? "light" : "dark");
@@ -38,23 +74,25 @@ function useColorMode(): "light" | "dark" {
 }
 
 const KIND_COLOR: Record<string, string> = {
-  integration: "#3dd68c",
-  external_api: "#3b82f6",
-  api_gateway: "#3b82f6",
-  internal_api: "#7c5cff",
-  web: "#14b8a6",
-  frontend: "#14b8a6",
+  frontend: "#38bdf8",
+  web: "#38bdf8",
   backend: "#14b8a6",
+  internal_api: "#14b8a6",
+  api_gateway: "#14b8a6",
   database: "#f4a261",
+  integration: "#7c5cff",
+  external_api: "#f472b6",
+  repository: "#e879f9",
   queue: "#f5c542",
 };
 
 const LEGEND: [string, string][] = [
-  ["integration", "Incoming webhooks"],
-  ["external_api", "Public APIs"],
-  ["internal_api", "Private APIs"],
-  ["backend", "Core services"],
+  ["frontend", "Frontend"],
+  ["backend", "Backend / API"],
   ["database", "Databases"],
+  ["integration", "Webhooks"],
+  ["repository", "Repository"],
+  ["external_api", "External"],
   ["queue", "Queues"],
 ];
 
@@ -127,9 +165,21 @@ export function Architecture({ repository }: { repository: RepoRef | null }) {
   const visible = new Set(laidOut.map((node) => node.id));
   const kindById = new Map((graph?.nodes || []).map((node) => [node.id, node.service_type]));
   const fitToken = useMemo(() => laidOut.map((node) => node.id).join("|"), [laidOut]);
-  const drawn: Edge[] = useMemo(() => (graph?.edges || [])
-    .filter((edge) => visible.has(edge.source) && visible.has(edge.target))
-    .map((edge) => {
+  const drawn: Edge[] = useMemo(() => {
+    const filtered = (graph?.edges || []).filter((edge) => visible.has(edge.source) && visible.has(edge.target));
+    const rowOf = new Map(laidOut.map((node) => [node.id, Math.round(node.position.y / 48)]));
+    const buckets = new Map<number, string[]>();
+    for (const edge of filtered) {
+      const row = rowOf.get(edge.source) ?? 0;
+      const bucket = buckets.get(row) || [];
+      bucket.push(edge.id);
+      buckets.set(row, bucket);
+    }
+    const laneOf = new Map<string, number>();
+    for (const ids of buckets.values()) {
+      ids.forEach((id, index) => laneOf.set(id, index - (ids.length - 1) / 2));
+    }
+    return filtered.map((edge) => {
       const stroke = nodeColor(kindById.get(edge.target) || "");
       const name = flowName(kindById.get(edge.source) || "", kindById.get(edge.target) || "");
       return {
@@ -137,8 +187,9 @@ export function Architecture({ repository }: { repository: RepoRef | null }) {
         source: edge.source,
         target: edge.target,
         label: name,
-        type: "smoothstep",
+        type: "flow",
         zIndex: 1,
+        data: { lane: laneOf.get(edge.id) || 0 },
         style: { stroke, strokeWidth: 2.5 },
         labelStyle: { fill: stroke, fontSize: 11, fontWeight: 700 },
         labelBgStyle: { fill: colorMode === "dark" ? "#12181f" : "#ffffff", fillOpacity: 0.94 },
@@ -146,7 +197,8 @@ export function Architecture({ repository }: { repository: RepoRef | null }) {
         labelBgBorderRadius: 6,
         markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 },
       };
-    }), [graph, colorMode, laidOut]);
+    });
+  }, [graph, colorMode, laidOut]);
 
   useEffect(() => { setNodes(laidOut); }, [laidOut, setNodes]);
   useEffect(() => { setEdges(drawn); }, [drawn, setEdges]);
@@ -215,6 +267,7 @@ export function Architecture({ repository }: { repository: RepoRef | null }) {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             fitView
             minZoom={0.05}
             maxZoom={1.6}
